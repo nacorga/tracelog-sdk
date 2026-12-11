@@ -18,6 +18,13 @@ patch, and neither requires reading your code.
 Entries after 1.0.0 are drafted from the commits that touched this package and
 edited before release.
 
+## [2.9.1](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.9.0...capture-web@2.9.1) (2026-12-11)
+
+
+### Fixed
+
+* **capture-web:** the published types declare sanitize ([f10d106](https://github.com/nacorga/tracelog-sdk/commit/f10d1068d12a3190e01c6acbef36ad5121fd6b0c))
+
 ## [2.9.0](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.8.0...capture-web@2.9.0) (2026-12-11)
 
 
