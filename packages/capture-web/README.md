@@ -57,6 +57,12 @@ TraceLog.init({
 TraceLog.consent.grant();
 ```
 
+The key is your project's browser key, copied from **Installation and keys**:
+`tl_pk_` followed by 26 lowercase base32 characters (`a`–`z`, `2`–`7`). With
+any other key the runtime sends nothing and writes nothing to the console: it
+never surfaces in your page. The installation check in TraceLog is where it
+says so, as `config_invalid`.
+
 A grant lasts the page it was given on. Your consent surface keeps the
 visitor's answer and its expiry, so call `grant()` on each load where that
 answer is still yes; a grant that outlived it would capture a visitor whose
