@@ -10,6 +10,9 @@ interface Recorded {
   pageshow(persisted: boolean): void;
   /** A prerendered page is shown. */
   activated(): void;
+  /** The page's own code throws, or leaves a promise rejected. */
+  thrown(message: string): void;
+  rejected(reason: unknown): void;
 }
 
 interface Page {
@@ -20,6 +23,7 @@ interface Page {
   /** The page is inside a frame: its `top` is another window. */
   framed?: boolean;
   prerendering?: boolean;
+  referrer?: string;
 }
 
 function storageOf(values: Map<string, string>) {
@@ -44,7 +48,7 @@ function browser(page: Page = {}): Recorded {
     sessionStorage: storageOf(page.tab ?? new Map<string, string>()),
     top: undefined as unknown,
     document: {
-      referrer: "",
+      referrer: page.referrer ?? "",
       visibilityState: "visible",
       prerendering: page.prerendering ?? false,
       addEventListener: (name: string, handler: (event: unknown) => void) =>
@@ -71,6 +75,12 @@ function browser(page: Page = {}): Recorded {
     storage,
     pageshow(persisted) {
       listeners.get("pageshow")?.({ persisted });
+    },
+    thrown(message) {
+      listeners.get("error")?.({ message });
+    },
+    rejected(reason) {
+      listeners.get("unhandledrejection")?.({ reason });
     },
     activated() {
       value.document.prerendering = false;
@@ -321,7 +331,12 @@ describe("capture-web calls before init", () => {
   });
 });
 
-type Sent = { kind: string; opening?: string; sessionId: string };
+type Sent = {
+  kind: string;
+  opening?: string;
+  sessionId: string;
+  message?: string;
+};
 
 function sentEvents(recorded: Recorded): Sent[] {
   return recorded.requests.flatMap(
@@ -442,5 +457,134 @@ describe("capture-web visit()", () => {
     runtime.consent.deny();
 
     expect(runtime.visit()).toBeNull();
+  });
+});
+
+/**
+ * The site's own rewrite of what the runtime reads on its own: the landing
+ * page, the referrer and an error's message ([spec/capture.md] § The session).
+ */
+describe("capture-web sanitize", () => {
+  const page = {
+    href: "https://shop.example/order/tok_9f3a?utm_source=news&ref=ana#paid",
+    referrer: "https://mail.example/inbox/ana@example.com",
+  };
+
+  async function visit(
+    sanitize: ((value: string, field: string) => string) | undefined,
+  ) {
+    const { TraceLog: runtime, recorded } = await load(page);
+    runtime.init({ key, endpoint, ...(sanitize ? { sanitize } : {}) });
+    runtime.consent.grant();
+    runtime.step("checkout_started");
+    recorded.thrown("Order tok_9f3a failed for ana@example.com");
+    recorded.rejected(new Error("No stock for tok_9f3a"));
+    recorded.rejected("tok_9f3a");
+    await recorded.hidden();
+    return sentEvents(recorded);
+  }
+
+  it("sends the three texts as the browser holds them when the site gives none", async () => {
+    const events = await visit(undefined);
+
+    expect(events[0]).toMatchObject({
+      kind: "session_start",
+      landingPage:
+        "https://shop.example/order/tok_9f3a?utm_source=news&ref=ana",
+      referrer: "https://mail.example/inbox/ana@example.com",
+    });
+    expect(
+      events.filter((event) => event.kind === "error").map((e) => e.message),
+    ).toEqual([
+      "Order tok_9f3a failed for ana@example.com",
+      "No stock for tok_9f3a",
+      "tok_9f3a",
+    ]);
+  });
+
+  it("hands each text with its field, once, and sends what comes back", async () => {
+    const calls: [string, string][] = [];
+    const events = await visit((value, field) => {
+      calls.push([field, value]);
+      return field === "error" ? "redacted" : `https://shop.example/${field}`;
+    });
+
+    expect(calls).toEqual([
+      ["referrer", "https://mail.example/inbox/ana@example.com"],
+      [
+        "landingPage",
+        "https://shop.example/order/tok_9f3a?utm_source=news&ref=ana",
+      ],
+      ["error", "Order tok_9f3a failed for ana@example.com"],
+      ["error", "No stock for tok_9f3a"],
+      ["error", "tok_9f3a"],
+    ]);
+    expect(events[0]).toMatchObject({
+      landingPage: "https://shop.example/landingPage",
+      referrer: "https://shop.example/referrer",
+      utm: { source: "news" },
+    });
+    expect(
+      events.filter((event) => event.kind === "error").map((e) => e.message),
+    ).toEqual(["redacted", "redacted", "redacted"]);
+    expect(JSON.stringify(events)).not.toMatch(/tok_9f3a|ana@example/);
+  });
+
+  it.each([
+    [
+      "throws",
+      () => {
+        throw new Error("the site's own fault");
+      },
+    ],
+    ["returns no text", () => undefined as unknown as string],
+    ["returns an empty text", () => ""],
+  ])(
+    "sends none of a text when the function %s: no referrer, no error, the origin alone",
+    async (_case, sanitize) => {
+      const events = await visit(sanitize);
+
+      expect(events[0]).toMatchObject({
+        kind: "session_start",
+        landingPage: "https://shop.example",
+      });
+      expect(events[0]).not.toHaveProperty("referrer");
+      expect(events.map((event) => event.kind)).toEqual([
+        "session_start",
+        "step",
+      ]);
+      expect(JSON.stringify(events)).not.toMatch(/tok_9f3a|ana@example/);
+    },
+  );
+
+  it("asks nothing about a referrer the browser does not give", async () => {
+    const fields: string[] = [];
+    const { TraceLog: runtime } = await load({ href: page.href });
+    runtime.init({
+      key,
+      endpoint,
+      sanitize: (value, field) => {
+        fields.push(field);
+        return value;
+      },
+    });
+
+    expect(fields).toEqual(["landingPage"]);
+  });
+
+  it("keeps the first call's function for the page", async () => {
+    const { TraceLog: runtime, recorded } = await load(page);
+    runtime.init({ key, endpoint, sanitize: () => "redacted" });
+    runtime.init({ key, endpoint });
+    runtime.consent.grant();
+    runtime.step("checkout_started");
+    recorded.thrown("Order tok_9f3a failed");
+    await recorded.hidden();
+
+    expect(
+      sentEvents(recorded)
+        .filter((event) => event.kind === "error")
+        .map((event) => event.message),
+    ).toEqual(["redacted"]);
   });
 });
