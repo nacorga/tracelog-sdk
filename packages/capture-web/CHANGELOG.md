@@ -18,6 +18,13 @@ patch, and neither requires reading your code.
 Entries after 1.0.0 are drafted from the commits that touched this package and
 edited before release.
 
+## [2.9.0](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.8.0...capture-web@2.9.0) (2026-12-11)
+
+
+### Added
+
+* **capture-web:** the site may rewrite what the runtime reads on its own ([e88e0dc](https://github.com/nacorga/tracelog-sdk/commit/e88e0dc19dad3e004f5c9a15ca7224ae02dcbd1b))
+
 ## [2.8.0](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.7.0...capture-web@2.8.0) (2026-11-25)
 
 
