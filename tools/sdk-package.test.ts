@@ -277,6 +277,18 @@ TraceLog.init({
   key: "tl_pk_aaaaaaaaaaaaaaaaaaaaaaaaaa",
   endpoint: "https://api.tracelog.io/v1/events",
 });
+TraceLog.init({
+  key: "tl_pk_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+  sanitize: (value, field) => {
+    const which: "landingPage" | "referrer" | "error" = field;
+    return which === "error" ? "error" : value.replace(/\\d+/, ":id");
+  },
+});
+TraceLog.init({
+  key: "tl_pk_aaaaaaaaaaaaaaaaaaaaaaaaaa",
+  // @ts-expect-error sanitize returns the text that is sent
+  sanitize: () => 1,
+});
 TraceLog.consent.grant();
 TraceLog.consent.deny();
 TraceLog.step("checkout");

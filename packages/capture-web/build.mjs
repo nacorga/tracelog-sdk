@@ -125,7 +125,12 @@ export interface InitOptions {
   endpoint?: string;
   /** Declared by a platform artifact for its platform's test order. */
   mode?: "verification";
+  /** Your own rewrite of the three texts the runtime reads by itself; what it returns is sent in the text's place. */
+  sanitize?: (value: string, field: SanitizedField) => string;
 }
+
+/** Which of the three texts \`sanitize\` was handed. */
+export type SanitizedField = "landingPage" | "referrer" | "error";
 
 export interface Item {
   id: string;
