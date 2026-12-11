@@ -86,9 +86,34 @@ once consent is granted there the tab keeps it (`sessionStorage`, `__tl.v`) for
 the site's next pages and the return from a payment taken elsewhere, to the same
 origin. A denial forgets it.
 
+`init` also accepts `sanitize`, a function of your own for the three texts the
+runtime reads by itself: the address of the page that opens the visit, the
+referrer, and the message of an error. It receives the text and which one it
+is, and what it returns is sent in its place.
+
+```js
+TraceLog.init({
+  key: "tl_pk_…",
+  endpoint: "https://api.tracelog.io/v1/events",
+  // field is "landingPage", "referrer" or "error"
+  sanitize: (value, field) =>
+    field === "error"
+      ? "error"
+      : value.replace(/\/orders\/[^/?]+/, "/orders/:id"),
+});
+```
+
+It runs before anything leaves the page: on the landing page and the referrer
+when `init` reads them, on an error's message when it is captured. If it
+throws, or returns anything but a non-empty string, none of that text is
+sent: no referrer, no error, and your site's origin alone as the landing page.
+Campaign parameters are read from the address the browser holds, not from what
+you return. Without it the three are sent as the browser holds them.
+
 Call `init` once per page load. The runtime is built on the first call and
 kept; a later call re-reads the key and the endpoint and rebuilds nothing else,
-so a mode or an acquisition the first call decided stands for the page. A
+so a mode, a `sanitize` or an acquisition the first call decided stands for
+the page. A
 call made before it — a grant, a step, a conversion — is held, up to 100, and
 made once it has run. The runtime can hold only what reaches it: a page that
 imports it lazily holds what it calls before the import resolves.

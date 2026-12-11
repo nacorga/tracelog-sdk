@@ -46,9 +46,19 @@ class MemoryStorage implements CaptureStorage {
  */
 export interface WebInitOptions extends InitOptions {
   mode?: "verification";
+  /**
+   * The site's own rewrite of the three texts the runtime reads on its own:
+   * what it returns is sent in the text's place
+   * ([spec/capture.md] § The session).
+   */
+  sanitize?: (value: string, field: SanitizedField) => string;
 }
 
+/** Which of the three texts `sanitize` was handed. */
+export type SanitizedField = "landingPage" | "referrer" | "error";
+
 let declaredMode: "verification" | undefined;
+let sanitize: WebInitOptions["sanitize"];
 let runtime: CaptureRuntime | undefined;
 let engine: CaptureEngine | undefined;
 let verification: VerificationMode | undefined;
@@ -111,6 +121,21 @@ function keepVerification(keep: boolean): void {
   }
 }
 
+/**
+ * What the site lets leave of a text; `undefined` when it lets none. A
+ * function that throws, or returns anything but a text, lets none
+ * ([spec/capture.md] § The session).
+ */
+function sanitized(value: string, field: SanitizedField): string | undefined {
+  if (sanitize === undefined) return value;
+  try {
+    const result: unknown = sanitize(value, field);
+    return typeof result === "string" && result.length > 0 ? result : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function landingPage(): string {
   const url = new URL(window.location.href);
   url.searchParams.delete("__tl_verify");
@@ -144,11 +169,16 @@ function device(): AcquisitionContext["device"] {
 }
 
 function acquisition(): AcquisitionContext {
-  const referrer = window.document.referrer;
+  const referrer =
+    window.document.referrer.length === 0
+      ? undefined
+      : sanitized(window.document.referrer, "referrer");
   return {
-    ...(referrer.length === 0 ? {} : { referrer }),
+    ...(referrer === undefined ? {} : { referrer }),
     utm: utm(),
-    landingPage: landingPage(),
+    landingPage:
+      sanitized(landingPage(), "landingPage") ??
+      new URL(window.location.href).origin,
     device: device(),
     ...(verification === undefined && declaredMode === undefined
       ? {}
@@ -208,15 +238,20 @@ function errorMessage(reason: unknown): string {
   return "Unhandled promise rejection";
 }
 
+function captureError(message: string): void {
+  const text = sanitized(message, "error");
+  if (text !== undefined) runtime?.captureError(text);
+}
+
 function installListeners(): void {
   if (listenersInstalled) return;
   listenersInstalled = true;
   window.addEventListener("error", (event) => {
-    runtime?.captureError(event.message || "Unknown error");
+    captureError(event.message || "Unknown error");
     reportDiagnostic();
   });
   window.addEventListener("unhandledrejection", (event) => {
-    runtime?.captureError(errorMessage(event.reason));
+    captureError(errorMessage(event.reason));
     reportDiagnostic();
   });
   window.document.addEventListener("visibilitychange", () => {
@@ -259,6 +294,7 @@ function init(options: WebInitOptions): void {
     WEB_PUBLIC_KEY_PATTERN.test(options.key) && isEndpointValid(endpoint);
 
   if (runtime === undefined) {
+    sanitize = options.sanitize;
     runtime = createCaptureEngine(
       {
         clock: systemClock,
