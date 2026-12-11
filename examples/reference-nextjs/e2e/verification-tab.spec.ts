@@ -53,7 +53,15 @@ test("the mark follows the tab to its next page and back from a payment taken el
     } else if (url.pathname === "/tracelog.js") {
       await route.fulfill({ contentType: "text/javascript", body: iife });
     } else if (url.pathname === "/v1/events") {
-      events.push(...eventBatchSchema.parse(request.postDataJSON()).events);
+      // A request a navigation cut short is delivered again from the next
+      // page, under the same `eventId`: the door counts it once, and so does
+      // this.
+      for (const event of eventBatchSchema.parse(request.postDataJSON())
+        .events) {
+        if (!events.some((seen) => seen.eventId === event.eventId)) {
+          events.push(event);
+        }
+      }
       await route.fulfill({
         status: 202,
         contentType: "application/json",
