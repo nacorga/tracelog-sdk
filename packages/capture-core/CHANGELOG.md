@@ -17,6 +17,18 @@ This package, `@tracelog/capture-web` and `@tracelog/event-contract` carry one
 number between them: the browser runtime's published bytes are this engine's
 bytes, so no version of one is not also a version of the others.
 
+## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/capture-core@2.9.1...capture-core@2.10.0) (2026-12-12)
+
+
+### Added
+
+* **capture-core:** the custom event and its link destinations ([3a51ee0](https://github.com/nacorga/tracelog-sdk/commit/3a51ee005392776af8f95e0503d6152876d32f2e))
+
+
+### Fixed
+
+* **capture-core:** no link counts when the endpoint has no destinations route ([2207c7e](https://github.com/nacorga/tracelog-sdk/commit/2207c7e03c71e7eb09b411240c8249b53c080257))
+
 ## [2.9.1](https://github.com/nacorga/tracelog-sdk/compare/capture-core@2.9.0...capture-core@2.9.1) (2026-12-11)
 
 

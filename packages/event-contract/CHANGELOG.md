@@ -18,6 +18,13 @@ carry it forward.
 This package, `@tracelog/capture-core` and `@tracelog/capture-web` carry one
 number between them.
 
+## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/event-contract@2.9.1...event-contract@2.10.0) (2026-12-12)
+
+
+### Added
+
+* **event-contract:** the custom event kind ([e99a062](https://github.com/nacorga/tracelog-sdk/commit/e99a062d58cbd343579fc713bf7bf884f24ff8da))
+
 ## [2.9.1](https://github.com/nacorga/tracelog-sdk/compare/event-contract@2.9.0...event-contract@2.9.1) (2026-12-11)
 
 
