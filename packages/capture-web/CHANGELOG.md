@@ -18,6 +18,13 @@ patch, and neither requires reading your code.
 Entries after 1.0.0 are drafted from the commits that touched this package and
 edited before release.
 
+## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.9.1...capture-web@2.10.0) (2026-12-12)
+
+
+### Added
+
+* **capture-web:** the customEvent call and the link way ([6cd9cbb](https://github.com/nacorga/tracelog-sdk/commit/6cd9cbbe894a5f53dc4b04b5dedcc8153390daf3))
+
 ## [2.9.1](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.9.0...capture-web@2.9.1) (2026-12-11)
 
 
