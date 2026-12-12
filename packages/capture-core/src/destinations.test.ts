@@ -566,6 +566,42 @@ describe("the destinations' read", () => {
     expect([...granted.storage.values.keys()]).toEqual(["__tl.c"]);
   });
 
+  it("reads nothing, uses no stored copy and counts no link when the endpoint does not end in /events", async () => {
+    const reads: DestinationsRequest[] = [];
+    const storage = new MemoryStorage();
+    storage.setItem("__tl.d", JSON.stringify(declaredBody));
+    const runtime = createCaptureEngine(
+      {
+        clock: new MutableClock(),
+        storage,
+        transport: { send: () => Promise.resolve({ status: 202 }) },
+        destinations: {
+          read(request) {
+            reads.push(request);
+            return Promise.resolve(declaredBody);
+          },
+        },
+      },
+      acquisition,
+    );
+    runtime.engine.init({
+      key: validKey,
+      endpoint: "https://x.example/ingest",
+    });
+    expect(runtime.watchingLinks()).toBe(false);
+    runtime.linkClick("https://wa.me/1");
+    runtime.engine.consent.grant();
+    await vi.advanceTimersByTimeAsync(0);
+    runtime.linkClick("https://wa.me/1");
+    expect(reads).toEqual([]);
+    expect(runtime.watchingLinks()).toBe(false);
+    expect(
+      (
+        JSON.parse(storage.values.get("__tl.q") ?? "{}") as { events?: Event[] }
+      ).events?.filter((event) => event.kind === "custom_event") ?? [],
+    ).toEqual([]);
+  });
+
   it("does not read with a key that is not a public key", async () => {
     const reads: DestinationsRequest[] = [];
     const runtime = createCaptureEngine(

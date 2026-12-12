@@ -1023,7 +1023,12 @@ export function createCaptureEngine(
   async function readDestinations(): Promise<void> {
     const port = ports.destinations;
     const endpoint = destinationsEndpoint(config.endpoint);
-    if (port === undefined || endpoint === null) return;
+    if (port === undefined || endpoint === null) {
+      // No route to read: no link counts on this page, and nothing waits.
+      declared = [];
+      clicks = [];
+      return;
+    }
     const generation = readGeneration;
     let answer: DeclaredCustomEvent[] | null = null;
     try {
@@ -1409,6 +1414,7 @@ export function createCaptureEngine(
     watchingLinks() {
       return (
         ports.destinations !== undefined &&
+        destinationsEndpoint(config.endpoint) !== null &&
         consentState !== "denied" &&
         (declared === undefined || declared.length > 0)
       );
