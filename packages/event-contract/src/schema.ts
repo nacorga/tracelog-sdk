@@ -126,9 +126,9 @@ export const visitIdSchema = z.string().min(1).max(64);
 export const identifierSchema = z.string().min(1).max(256);
 
 /**
- * From 2.8.0, on a step only: the value of the one attribute the tracking plan
- * declares for the path — `pro`, `shopify` — never its name, which the plan
- * holds.
+ * From 2.8.0, on a step, and from 2.10.0 on a custom event: the value of the
+ * one attribute the tracking plan declares for the path — `pro`, `shopify` —
+ * never its name, which the plan holds.
  */
 export const attributeSchema = z.string().min(1).max(64);
 
@@ -139,6 +139,20 @@ export const stepEventSchema = z.strictObject({
   identifier: dropped(identifierSchema),
   attribute: dropped(attributeSchema),
   visitId: dropped(visitIdSchema),
+});
+
+/**
+ * From 2.10.0, a custom event the project declares ([spec/capture.md] § The
+ * custom event): the browser alone sends it, with the declared event's `name`,
+ * the optional `attribute` (the matched link destination's label, or the one
+ * detail a call gives) and, in `context`, the tag sighting a conversion
+ * carries. It carries no identifier, value, item or visit, and it does not
+ * reuse `step`, which would lose the sighting.
+ */
+export const customEventSchema = z.strictObject({
+  ...commonEventFields,
+  kind: z.literal("custom_event"),
+  attribute: dropped(attributeSchema),
 });
 
 export const currencySchema = z.string().regex(/^[A-Z]{3}$/);
@@ -173,6 +187,7 @@ export const eventSchema = z.discriminatedUnion("kind", [
   sessionStartEventSchema,
   stepEventSchema,
   conversionEventSchema,
+  customEventSchema,
   errorEventSchema,
 ]);
 
@@ -260,6 +275,7 @@ export type Device = z.infer<typeof deviceSchema>;
 export type SessionStartEvent = z.infer<typeof sessionStartEventSchema>;
 export type StepEvent = z.infer<typeof stepEventSchema>;
 export type ConversionEvent = z.infer<typeof conversionEventSchema>;
+export type CustomEventEvent = z.infer<typeof customEventSchema>;
 export type ErrorEvent = z.infer<typeof errorEventSchema>;
 export type Event = z.infer<typeof eventSchema>;
 export type EventBatch = z.infer<typeof eventBatchSchema>;
