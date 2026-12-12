@@ -309,23 +309,25 @@ function setup(
   return { runtime, clock, storage, requests, reads };
 }
 
-function customEvents(requests: TransportRequest[]): Event[] {
+type CustomEventRow = Extract<Event, { kind: "custom_event" }>;
+
+function customEvents(requests: TransportRequest[]): CustomEventRow[] {
   return requests
     .flatMap((request) => request.batch.events)
-    .filter((event) => event.kind === "custom_event");
+    .filter((event): event is CustomEventRow => event.kind === "custom_event");
 }
 
 const sentBy = new WeakMap<MemoryStorage, TransportRequest[]>();
 
 /** Every custom event the runtime has taken: sent, or still queued. */
-function queued(storage: MemoryStorage): Event[] {
+function queued(storage: MemoryStorage): CustomEventRow[] {
   const stored = storage.values.get("__tl.q");
   const events = [
     ...(sentBy.get(storage) ?? []).flatMap((request) => request.batch.events),
     ...(stored === undefined
       ? []
       : (JSON.parse(stored) as { events: Event[] }).events),
-  ].filter((event) => event.kind === "custom_event");
+  ].filter((event): event is CustomEventRow => event.kind === "custom_event");
   return events.filter(
     (event, index) =>
       events.findIndex((other) => other.eventId === event.eventId) === index,
