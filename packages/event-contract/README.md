@@ -62,6 +62,12 @@ npm install --save-exact @tracelog/event-contract@2.9.1
   characters (`attributeSchema`). Malformed, each is read as absent and the
   step stands; `attribute` on any other kind, and `identifier` on an error or
   a session start, refuse the batch.
+- **The custom event** — from 2.10.0, `customEventSchema`, `kind:
+"custom_event"`: the common fields, the declared event's `name` and an
+  optional `attribute` of 1 to 64 characters (`attributeSchema`), read as absent
+  when malformed. The tag sighting rides `context` as a conversion's does. It
+  carries no identifier, value, items, visit or schedule: a key the contract
+  does not name refuses the batch. The envelope's version stays 1.
 - **The opening** — `opening: "page"` on a `session_start` the runtime sent
   because a page loaded; absent, the session opened on an event.
 

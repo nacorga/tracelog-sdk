@@ -14,6 +14,7 @@ const eventIds = {
   conversion: "018f0e80-7b20-7000-8000-000000000003",
   error: "018f0e80-7b20-7000-8000-000000000004",
   fixture: "018f0e80-7b20-7000-8000-000000000005",
+  customEvent: "018f0e80-7b20-7000-8000-000000000006",
 } as const;
 
 const sessionId = "018f0e80-7b20-7000-8000-000000000100" as const;
@@ -67,6 +68,20 @@ export const validEventBatchFixtures = {
         currency: "EUR",
         mode: "verification",
         context: { checkoutVersion: "v2" },
+      },
+    ],
+  },
+  custom_event: {
+    v: 1,
+    events: [
+      {
+        kind: "custom_event",
+        eventId: eventIds.customEvent,
+        sessionId,
+        name: "contacto_directo",
+        occurredAt: "2026-01-07T12:01:45.000Z",
+        attribute: "WhatsApp",
+        context: { "__tl.tags": { complete: true, sightings: [] } },
       },
     ],
   },

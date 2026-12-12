@@ -6,6 +6,7 @@ import {
   type CaptureRuntime,
   type CaptureStorage,
   type ConversionOptions,
+  type CustomEventOptions,
   type InitOptions,
   type StepOptions,
   type TransportResponse,
@@ -64,6 +65,8 @@ let engine: CaptureEngine | undefined;
 let verification: VerificationMode | undefined;
 let configValid = false;
 let listenersInstalled = false;
+/** The one `click` listener of the link way is on the document. */
+let linkListenerInstalled = false;
 /** This page has told the engine it is a page of the visit. */
 let pageOpened = false;
 /**
@@ -264,6 +267,58 @@ function installListeners(): void {
   });
 }
 
+/**
+ * The nearest `<a href>` of the click's `composedPath()` and its resolved
+ * `href`, the one the browser would follow. Read, never kept: only the engine
+ * matches it, in memory, against what the project declared.
+ */
+function clickedHref(event: Event): string | undefined {
+  for (const node of event.composedPath()) {
+    const anchor = node as Partial<HTMLAnchorElement>;
+    if (
+      typeof anchor.tagName === "string" &&
+      anchor.tagName.toLowerCase() === "a" &&
+      anchor.hasAttribute?.("href") === true
+    ) {
+      return typeof anchor.href === "string" ? anchor.href : undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Only observes: it cancels nothing, stops nothing and is passive
+ * ([spec/capture.md] § The custom event). Once nothing can count — a denial,
+ * or a read that declared no destination — it takes itself off the document.
+ */
+function onLinkClick(event: Event): void {
+  try {
+    if (runtime === undefined || !runtime.watchingLinks()) {
+      removeLinkListener();
+      return;
+    }
+    const href = clickedHref(event);
+    if (href !== undefined) runtime.linkClick(href);
+  } catch {
+    // A click the runtime cannot read counts nothing and never breaks the page.
+  }
+}
+
+function installLinkListener(): void {
+  if (linkListenerInstalled) return;
+  linkListenerInstalled = true;
+  window.document.addEventListener("click", onLinkClick, {
+    capture: true,
+    passive: true,
+  });
+}
+
+function removeLinkListener(): void {
+  if (!linkListenerInstalled) return;
+  linkListenerInstalled = false;
+  window.document.removeEventListener("click", onLinkClick, { capture: true });
+}
+
 /** What the bundle's target lib may not name yet. */
 interface PrerenderingDocument {
   prerendering?: boolean;
@@ -321,6 +376,22 @@ function init(options: WebInitOptions): void {
           },
         },
         sightings: createTagSightingPort(),
+        destinations: {
+          /**
+           * The browser's HTTP cache revalidates it by its `ETag`, so the
+           * runtime writes no `If-None-Match`, and the key is the one header.
+           */
+          async read(request) {
+            const response = await window.fetch(request.endpoint, {
+              method: "GET",
+              headers: { Authorization: `Bearer ${request.key}` },
+            });
+            if (response.status !== 200) {
+              throw new Error("destinations unavailable");
+            }
+            return (await response.json()) as unknown;
+          },
+        },
       },
       acquisition(),
     );
@@ -332,6 +403,7 @@ function init(options: WebInitOptions): void {
     ...(options.endpoint === undefined ? {} : { endpoint }),
   });
   installListeners();
+  installLinkListener();
   openPage();
   const held = early;
   early = [];
@@ -345,7 +417,10 @@ const TraceLog = {
     grant(): void {
       if (heldForInit(() => TraceLog.consent.grant())) return;
       engine?.consent.grant();
-      if (engine?.consent.state() === "granted") keepVerification(true);
+      if (engine?.consent.state() === "granted") {
+        keepVerification(true);
+        installLinkListener();
+      }
       reportDiagnostic();
     },
     deny(): void {
@@ -366,6 +441,11 @@ const TraceLog = {
   conversion(name: string, options: ConversionOptions): void {
     if (heldForInit(() => TraceLog.conversion(name, options))) return;
     engine?.conversion(name, options);
+    reportDiagnostic();
+  },
+  customEvent(name: string, options?: CustomEventOptions): void {
+    if (heldForInit(() => TraceLog.customEvent(name, options))) return;
+    engine?.customEvent(name, options);
     reportDiagnostic();
   },
   /** The id of the visit's session, to pass to the site's backend; null when there is none. */

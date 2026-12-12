@@ -34,7 +34,7 @@ npm install --save-exact @tracelog/capture-core@2.9.1
 ## What it expects you to supply
 
 The engine assumes nothing about its host, so the host supplies four things, and
-may supply a fifth:
+may supply two more:
 
 - **storage** — `getItem`, `setItem`, `removeItem`. A sandbox with no storage
   supplies an in-memory one; a denial is one remembered key.
@@ -42,6 +42,8 @@ may supply a fifth:
 - **a clock** — `now(): Date`. This package never reads the machine's, because
   in a sandbox there may not be one to read.
 - **the acquisition context** — referrer, campaign, landing page, device.
+- **destinations**, optionally — a `DestinationsPort` whose `read` fetches the
+  project's declared link destinations; without one, no link is matched.
 - **tag sightings**, optionally — a `TagSightingPort` that reports which tags
   the page requested around an instant. Without one, conversions are sent
   unheld and report none. From 1.2.0 it may also say which kinds it saw
@@ -53,7 +55,8 @@ so the host grants on every load while consent stands.
 
 ## What the host calls
 
-`engine` is the capture surface — `init`, `consent`, `step`, `conversion` —
+`engine` is the capture surface — `init`, `consent`, `step`, `conversion`,
+`customEvent` —
 and the runtime beside it carries the host's own calls. **`open()`** says this
 page is a page of the visit: once consent is granted the session opens there
 if none is open, and the page counts as activity either way; the host calls it
@@ -61,6 +64,15 @@ once per page. **`pageRestored()`** says the page came back from the
 browser's cache and is a page of the visit again. A host that calls neither
 opens its session on its first step, conversion or error, as before 2.3.0.
 `flush`, `captureError`, `drops` and `circuitState` are the host's too.
+
+**The link way.** From 2.10.0 the host calls **`linkClick(href)`** with the
+resolved `href` of a click on a link; the engine reads the project's declared
+destinations after consent, keeps the last good body under `__tl.d`, matches
+the click and sends the custom event with the destination's label as its
+attribute — never the href. `watchingLinks()` says whether a click can still
+count. `matchDestination(href, destination)` and `selectDestination(href,
+destinations)`, the longest match within one event, are exported for a host
+that matches on its own, as Shopify's pixel does.
 
 ## The wire format
 

@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   conversionEventSchema,
   contextSchema,
+  customEventSchema,
   errorMessageSchema,
   eventBatchSchema,
   eventIdSchema,
   eventNameSchema,
   eventSchema,
+  EVENT_ENVELOPE_VERSION,
   occurredAtSchema,
   MAX_ITEMS_BYTES,
   MAX_TAG_SIGHTINGS,
@@ -805,5 +807,81 @@ describe("the identifier a step carries", () => {
         name: "lead",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("the custom event", () => {
+  const custom = {
+    kind: "custom_event" as const,
+    eventId: "018f0e80-7b20-7000-8000-000000000001",
+    sessionId: "018f0e80-7b20-7000-8000-000000000002",
+    name: "contacto_directo",
+    occurredAt: "2026-01-07T12:00:00.000Z",
+  };
+
+  it("accepts the common fields, an attribute and the tag sighting", () => {
+    const sent = {
+      ...custom,
+      mode: "verification",
+      attribute: "WhatsApp",
+      context: {
+        [TAG_SIGHTINGS_CONTEXT_KEY]: { complete: true, sightings: [] },
+      },
+    };
+    expect(customEventSchema.parse(sent)).toEqual(sent);
+    expect(validateEventBatch({ v: 1, events: [sent] }, clock)).toEqual({
+      accepted: true,
+      batch: { v: 1, events: [sent] },
+      flags: [],
+    });
+    expect(eventSchema.parse(custom)).toEqual(custom);
+  });
+
+  it("reads an attribute of 1 to 64 characters and drops any other", () => {
+    for (const attribute of ["a", "a".repeat(64)]) {
+      const sent = { ...custom, attribute };
+      expect(customEventSchema.parse(sent)).toEqual(sent);
+    }
+    for (const attribute of ["", "a".repeat(65), 1, null, {}, true]) {
+      const result = validateEventBatch(
+        { v: 1, events: [{ ...custom, attribute }] },
+        clock,
+      );
+      expect(result.accepted, JSON.stringify(attribute)).toBe(true);
+      if (!result.accepted) continue;
+      const event = JSON.parse(JSON.stringify(result.batch.events[0]));
+      expect(event).toEqual(custom);
+      expect(event).not.toHaveProperty("attribute");
+    }
+  });
+
+  it("refuses the batch on a key the contract does not name", () => {
+    for (const [key, value] of [
+      ["identifier", "lead_123"],
+      ["value", 1],
+      ["currency", "EUR"],
+      ["items", []],
+      ["visitId", "x"],
+      ["scheduledFor", "2028-02-29"],
+      ["recurring", true],
+      ["first", true],
+      ["href", "https://example.com/contacto"],
+    ] as const) {
+      expect(
+        validateEventBatch(
+          { v: 1, events: [{ ...custom, [key]: value }] },
+          clock,
+        ),
+        key,
+      ).toEqual({ accepted: false, classification: "invalid_schema" });
+    }
+  });
+
+  it("keeps the envelope's version", () => {
+    expect(EVENT_ENVELOPE_VERSION).toBe(1);
+    expect(validateEventBatch({ v: 2, events: [custom] }, clock)).toEqual({
+      accepted: false,
+      classification: "unknown_version",
+    });
   });
 });
