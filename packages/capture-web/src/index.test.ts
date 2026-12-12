@@ -5,6 +5,16 @@ import TraceLog from "./index.js";
 interface Recorded {
   readonly storage: Map<string, string>;
   readonly requests: { url: string; body: unknown; keepalive: boolean }[];
+  /** The destinations' reads: the address, the method and every header. */
+  readonly reads: {
+    url: string;
+    method: string | undefined;
+    headers: Record<string, string> | undefined;
+  }[];
+  /** The listeners the runtime holds on the document, by event name. */
+  readonly documentOptions: Map<string, unknown>;
+  /** A click whose `composedPath()` is the given nodes; true when the runtime stopped or cancelled it. */
+  click(path: unknown[]): boolean;
   hidden(): Promise<void>;
   /** The browser shows the page, or restores it from its cache. */
   pageshow(persisted: boolean): void;
@@ -24,6 +34,8 @@ interface Page {
   framed?: boolean;
   prerendering?: boolean;
   referrer?: string;
+  /** What the destinations' read answers; a function throws or answers late. */
+  destinations?: unknown | (() => Promise<unknown>);
 }
 
 function storageOf(values: Map<string, string>) {
@@ -40,6 +52,8 @@ function browser(page: Page = {}): Recorded {
   const documentListeners = new Map<string, (event: unknown) => void>();
   const storage = new Map<string, string>();
   const requests: { url: string; body: unknown; keepalive: boolean }[] = [];
+  const reads: Recorded["reads"] = [];
+  const documentOptions = new Map<string, unknown>();
   const value = {
     location: { href: page.href ?? "https://shop.example/checkout" },
     opener: page.opener ?? null,
@@ -51,12 +65,43 @@ function browser(page: Page = {}): Recorded {
       referrer: page.referrer ?? "",
       visibilityState: "visible",
       prerendering: page.prerendering ?? false,
-      addEventListener: (name: string, handler: (event: unknown) => void) =>
-        documentListeners.set(name, handler),
+      addEventListener: (
+        name: string,
+        handler: (event: unknown) => void,
+        options?: unknown,
+      ) => {
+        documentListeners.set(name, handler);
+        documentOptions.set(name, options);
+      },
+      removeEventListener: (name: string) => {
+        documentListeners.delete(name);
+        documentOptions.delete(name);
+      },
     },
     addEventListener: (name: string, handler: (event: unknown) => void) =>
       listeners.set(name, handler),
-    async fetch(url: string, options: { body: string; keepalive: boolean }) {
+    async fetch(
+      url: string,
+      options: {
+        method?: string;
+        headers?: Record<string, string>;
+        body: string;
+        keepalive: boolean;
+      },
+    ) {
+      if (options.method === "GET") {
+        reads.push({
+          url,
+          method: options.method,
+          headers: options.headers,
+        });
+        const answer = page.destinations ?? { v: 1, events: [] };
+        const body =
+          typeof answer === "function"
+            ? await (answer as () => Promise<unknown>)()
+            : answer;
+        return { status: 200, json: async () => body };
+      }
       requests.push({
         url,
         body: JSON.parse(options.body) as unknown,
@@ -72,6 +117,18 @@ function browser(page: Page = {}): Recorded {
   (globalThis as { window?: unknown }).window = value;
   return {
     requests,
+    reads,
+    documentOptions,
+    click(path) {
+      let stopped = false;
+      documentListeners.get("click")?.({
+        composedPath: () => path,
+        preventDefault: () => (stopped = true),
+        stopPropagation: () => (stopped = true),
+        stopImmediatePropagation: () => (stopped = true),
+      });
+      return stopped;
+    },
     storage,
     pageshow(persisted) {
       listeners.get("pageshow")?.({ persisted });
@@ -101,6 +158,7 @@ describe("capture-web public API", () => {
       "consent",
       "step",
       "conversion",
+      "customEvent",
       "visit",
     ]);
     expect(Object.keys(TraceLog.consent)).toEqual(["grant", "deny", "state"]);
@@ -586,5 +644,200 @@ describe("capture-web sanitize", () => {
         .filter((event) => event.kind === "error")
         .map((event) => event.message),
     ).toEqual(["redacted"]);
+  });
+});
+
+const publicKey = `tl_pk_${"a".repeat(26)}`;
+const contactBody = {
+  v: 1,
+  events: [
+    {
+      name: "contacto_directo",
+      destinations: [
+        { label: "WhatsApp", match: { preset: "whatsapp" } },
+        {
+          label: "Contacto",
+          match: { scheme: "https", host: "shop.example", path: "/contacto" },
+        },
+      ],
+    },
+  ],
+};
+const anchor = (href: string) => ({
+  tagName: "A",
+  href,
+  hasAttribute: (name: string) => name === "href",
+});
+const span = { tagName: "SPAN", href: "https://wa.me/1" };
+
+function customEventsOf(recorded: Recorded) {
+  return recorded.requests
+    .flatMap(
+      (request) =>
+        (request.body as { events: Record<string, unknown>[] }).events,
+    )
+    .filter((event) => event.kind === "custom_event");
+}
+
+describe("capture-web customEvent()", () => {
+  it("is held before init and before consent, then sent with its attribute", async () => {
+    const { TraceLog, recorded } = await load({});
+    TraceLog.customEvent("contacto_directo", { attribute: "whatsapp" });
+    TraceLog.init({ key: publicKey });
+    await recorded.hidden();
+    expect(recorded.requests).toEqual([]);
+    expect(recorded.reads).toEqual([]);
+    expect([...recorded.storage.keys()]).toEqual([]);
+
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toMatchObject([
+      { name: "contacto_directo", attribute: "whatsapp" },
+    ]);
+  });
+});
+
+describe("capture-web link destinations", () => {
+  async function granted(page: Page = {}) {
+    const { TraceLog, recorded } = await load({
+      destinations: contactBody,
+      ...page,
+    });
+    TraceLog.init({
+      key: publicKey,
+      endpoint: "https://api.tracelog.io/v1/events",
+    });
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    return { TraceLog, recorded };
+  }
+
+  it("reads once after consent, with the key as the only header and no If-None-Match", async () => {
+    const { TraceLog, recorded } = await load({ destinations: contactBody });
+    TraceLog.init({
+      key: publicKey,
+      endpoint: "https://api.tracelog.io/v1/events",
+    });
+    await recorded.hidden();
+    expect(recorded.reads).toEqual([]);
+    expect(recorded.storage.has("__tl.d")).toBe(false);
+
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    expect(recorded.reads).toEqual([
+      {
+        url: "https://api.tracelog.io/v1/destinations",
+        method: "GET",
+        headers: { Authorization: `Bearer ${publicKey}` },
+      },
+    ]);
+    expect(JSON.parse(recorded.storage.get("__tl.d") ?? "null")).toEqual(
+      contactBody,
+    );
+  });
+
+  it("listens on the document, in the capture phase, passively", async () => {
+    const { recorded } = await granted();
+    expect(recorded.documentOptions.get("click")).toEqual({
+      capture: true,
+      passive: true,
+    });
+  });
+
+  it("sends the label of the matched destination and never the href", async () => {
+    const { recorded } = await granted();
+    const stopped = recorded.click([
+      span,
+      anchor("https://wa.me/34600123456?text=Hola%20Ana"),
+    ]);
+    await recorded.hidden();
+
+    expect(stopped).toBe(false);
+    expect(customEventsOf(recorded)).toMatchObject([
+      { name: "contacto_directo", attribute: "WhatsApp" },
+    ]);
+    expect(JSON.stringify(recorded.requests)).not.toMatch(/wa\.me|Ana/);
+  });
+
+  it("sends one for each event and destination on a page load", async () => {
+    const { recorded } = await granted();
+    recorded.click([anchor("https://shop.example/contacto")]);
+    recorded.click([anchor("https://shop.example/contacto/gracias")]);
+    recorded.click([anchor("https://wa.me/1")]);
+    recorded.click([anchor("https://wa.me/2")]);
+    await recorded.hidden();
+    expect(customEventsOf(recorded).map((event) => event.attribute)).toEqual([
+      "Contacto",
+      "WhatsApp",
+    ]);
+  });
+
+  it("sends nothing for a click that is no declared link", async () => {
+    const { recorded } = await granted();
+    recorded.click([span]);
+    recorded.click([
+      { tagName: "A", href: "https://wa.me/1", hasAttribute: () => false },
+    ]);
+    recorded.click([anchor("https://other.example/contacto")]);
+    recorded.click([]);
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toEqual([]);
+  });
+
+  it("waits in memory for consent and for the read, then counts the click", async () => {
+    let answer: (body: unknown) => void = () => undefined;
+    const { TraceLog, recorded } = await load({
+      destinations: () => new Promise((resolve) => (answer = resolve)),
+    });
+    TraceLog.init({ key: publicKey });
+    recorded.click([anchor("https://wa.me/1")]);
+    await recorded.hidden();
+    expect(recorded.requests).toEqual([]);
+    expect([...recorded.storage.keys()]).toEqual([]);
+
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toEqual([]);
+    answer(contactBody);
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toMatchObject([{ attribute: "WhatsApp" }]);
+  });
+
+  it("drops a click that waited when the visitor denies", async () => {
+    const { TraceLog, recorded } = await load({ destinations: contactBody });
+    TraceLog.init({ key: publicKey });
+    recorded.click([anchor("https://wa.me/1")]);
+    TraceLog.consent.deny();
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toEqual([]);
+  });
+
+  it("deletes the stored body on a denial", async () => {
+    const { TraceLog, recorded } = await granted();
+    expect(recorded.storage.has("__tl.d")).toBe(true);
+    TraceLog.consent.deny();
+    expect(recorded.storage.has("__tl.d")).toBe(false);
+  });
+
+  it("uses the stored body only when the read fails", async () => {
+    const { TraceLog, recorded } = await load({
+      destinations: () => Promise.reject(new Error("offline")),
+    });
+    recorded.storage.set("__tl.d", JSON.stringify(contactBody));
+    TraceLog.init({ key: publicKey });
+    TraceLog.consent.grant();
+    await recorded.hidden();
+    recorded.click([anchor("https://wa.me/1")]);
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toMatchObject([{ attribute: "WhatsApp" }]);
+  });
+
+  it("takes the listener off the document when the project declares none", async () => {
+    const { recorded } = await granted({ destinations: { v: 1, events: [] } });
+    recorded.click([anchor("https://wa.me/1")]);
+    expect(recorded.documentOptions.has("click")).toBe(false);
+    await recorded.hidden();
+    expect(customEventsOf(recorded)).toEqual([]);
   });
 });

@@ -61,6 +61,7 @@ const SURFACE = [
   "consent.state",
   "step",
   "conversion",
+  "customEvent",
   "visit",
 ];
 
@@ -303,6 +304,12 @@ TraceLog.step("form_submitted", undefined, {
 TraceLog.step("form_submitted", undefined, {
   // @ts-expect-error a step's identifier is a string
   identifier: 1,
+});
+TraceLog.customEvent("contacto_directo");
+TraceLog.customEvent("contacto_directo", { attribute: "whatsapp" });
+TraceLog.customEvent("contacto_directo", {
+  // @ts-expect-error a custom event's attribute is a string
+  attribute: 1,
 });
 TraceLog.conversion("purchase", { identifier: "order-1" });
 const visit: string | null = TraceLog.visit();

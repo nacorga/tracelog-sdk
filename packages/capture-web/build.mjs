@@ -149,6 +149,11 @@ export interface StepOptions {
   attribute?: string;
 }
 
+export interface CustomEventOptions {
+  /** The one detail the tracking plan declares for the event, 1 to 64 characters. */
+  attribute?: string;
+}
+
 export interface ConversionOptions {
   identifier: string;
   value?: number;
@@ -167,6 +172,8 @@ declare const TraceLog: {
   consent: { grant(): void; deny(): void; state(): ConsentState };
   step(name: string, context?: object, options?: StepOptions): void;
   conversion(name: string, options: ConversionOptions): void;
+  /** A custom event the tracking plan declares, by code; one declared by link needs no call. */
+  customEvent(name: string, options?: CustomEventOptions): void;
   /** The id of the session this page load's visit last opened; null when there is none. */
   visit(): string | null;
 };

@@ -77,10 +77,17 @@ async function openDoor(): Promise<Door> {
   const { server, origin } = await listen("localhost", (request, response) => {
     const cors = {
       "Access-Control-Allow-Origin": request.headers.origin ?? "*",
-      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
       "Access-Control-Allow-Headers": "authorization, content-type",
       "Access-Control-Max-Age": "0",
     };
+    if (request.method === "GET") {
+      // The destinations' read, which the real door answers with the plan's link events.
+      response
+        .writeHead(200, { ...cors, "Content-Type": "application/json" })
+        .end(JSON.stringify({ v: 1, events: [] }));
+      return;
+    }
     if (request.method === "OPTIONS") {
       if (door.holdNextPreflight) {
         door.holdNextPreflight = false;
@@ -105,7 +112,7 @@ async function openDoor(): Promise<Door> {
       response
         .writeHead(204, {
           "Access-Control-Allow-Origin": allowed,
-          "Access-Control-Allow-Methods": "POST",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
           "Access-Control-Allow-Headers": "authorization, content-type",
           "Access-Control-Max-Age": "0",
         })
