@@ -40,6 +40,8 @@ const CONSENT_KEY = "__tl.c";
 const SESSION_KEY = "__tl.s";
 const ACTIVITY_KEY = "__tl.a";
 const QUEUE_KEY = "__tl.q";
+/** The last good body of the destinations' read ([spec/capture.md] § The custom event). */
+const DESTINATIONS_KEY = "__tl.d";
 /** The namespace the runtime owns, in storage and in an event's context. */
 const RUNTIME_KEY_PREFIX = "__tl.";
 /**
@@ -128,6 +130,11 @@ export interface StepOptions {
   attribute?: string;
 }
 
+export interface CustomEventOptions {
+  /** The one detail the tracking plan declares for the event, 1 to 64 characters. */
+  attribute?: string;
+}
+
 export interface ConversionOptions {
   identifier: string;
   value?: number;
@@ -153,6 +160,7 @@ export interface CaptureEngine {
   };
   step(name: string, context?: object, options?: StepOptions): void;
   conversion(name: string, options: ConversionOptions): void;
+  customEvent(name: string, options?: CustomEventOptions): void;
 }
 
 export interface CaptureStorage {
@@ -178,6 +186,21 @@ export interface CaptureTransport {
   send(request: TransportRequest): Promise<TransportResponse>;
 }
 
+export interface DestinationsRequest {
+  /** The route the read goes to, derived from the ingestion endpoint. */
+  endpoint: string;
+  key: string;
+}
+
+/**
+ * The read of the project's declared link destinations, which the host makes
+ * on its own transport. It resolves with the parsed body and rejects when the
+ * read fails; the engine never calls it before consent.
+ */
+export interface DestinationsPort {
+  read(request: DestinationsRequest): Promise<unknown>;
+}
+
 export interface AcquisitionContext {
   referrer?: string;
   utm: {
@@ -198,6 +221,8 @@ export interface CapturePorts {
   clock: Clock;
   /** Absent where the host cannot see the page's requests: nothing is held. */
   sightings?: TagSightingPort;
+  /** Absent where the host reads no destinations: no link is matched. */
+  destinations?: DestinationsPort;
 }
 
 export interface DropCount {
@@ -229,11 +254,25 @@ export interface CaptureRuntime {
    */
   visit(): string | null;
   circuitState(): CircuitState;
+  /**
+   * The host saw a click on a link: its resolved `href`. Matched against the
+   * declared destinations once they are known; before consent or before the
+   * read has answered it waits in memory with the instant of the click, and
+   * a denial forgets it. The href never leaves the runtime.
+   */
+  linkClick(href: string): void;
+  /** False once no link click can count: a denial, or a read that declared none. */
+  watchingLinks(): boolean;
 }
 
 type PendingEvent =
   | { kind: "step"; name: string; context?: object; options?: StepOptions }
-  | { kind: "conversion"; name: string; options: ConversionOptions };
+  | { kind: "conversion"; name: string; options: ConversionOptions }
+  | {
+      kind: "custom_event";
+      name: string;
+      options?: CustomEventOptions;
+    };
 
 interface StoredQueue {
   events: Event[];
@@ -479,6 +518,231 @@ function batchFrom(events: Event[], room: number): BatchSelection {
   return { batch: { v: EVENT_ENVELOPE_VERSION, events: selected }, unsendable };
 }
 
+/**
+ * A link destination a project declares for a custom event, as the
+ * destinations' read states it ([spec/capture.md] § The custom event):
+ * `host` without `www.` and lowercase, `path` without a trailing slash and
+ * `""` for every page of the host, `tel` and `mailto` by their normalised
+ * value, and a preset for the one destination that has several addresses.
+ */
+export type DestinationMatch =
+  | { preset: "whatsapp" }
+  | { scheme: string; host: string; path: string }
+  | { scheme: "tel" | "mailto"; value: string };
+
+export interface Destination {
+  label: string;
+  match: DestinationMatch;
+}
+
+export interface DeclaredCustomEvent {
+  name: string;
+  destinations: Destination[];
+}
+
+/** What a click's href is, once normalised; null for a scheme nothing matches. */
+type Target =
+  | { kind: "web"; scheme: string; host: string; segments: string[] }
+  | { kind: "tel" | "mailto"; value: string };
+
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function pathSegments(path: string): string[] {
+  return path
+    .toLowerCase()
+    .split("/")
+    .filter((segment) => segment.length > 0);
+}
+
+function withoutWww(host: string): string {
+  const lower = host.toLowerCase();
+  return lower.startsWith("www.") ? lower.slice(4) : lower;
+}
+
+function targetOf(href: string): Target | null {
+  const parsed = /^\s*([a-z][a-z0-9+.-]*):([\s\S]*)$/i.exec(href);
+  if (parsed === null) return null;
+  const scheme = parsed[1]!.toLowerCase();
+  const rest = parsed[2]!;
+  if (scheme === "tel") {
+    const value = decoded(rest.split(/[?#]/, 1)[0]!).replace(/[\s.\-()]/g, "");
+    return value.length === 0 ? null : { kind: "tel", value };
+  }
+  if (scheme === "mailto") {
+    const value = decoded(rest.split("?", 1)[0]!).trim().toLowerCase();
+    return value.length === 0 ? null : { kind: "mailto", value };
+  }
+  const authority = /^\/\/([^/?#]*)([^?#]*)/.exec(rest);
+  if (authority === null) {
+    return scheme === "whatsapp"
+      ? { kind: "web", scheme, host: "", segments: [] }
+      : null;
+  }
+  const host = withoutWww(
+    authority[1]!.slice(authority[1]!.lastIndexOf("@") + 1),
+  );
+  if (host.length === 0 && scheme !== "whatsapp") return null;
+  return {
+    kind: "web",
+    scheme: scheme === "http" ? "https" : scheme,
+    host,
+    segments: pathSegments(authority[2]!),
+  };
+}
+
+/**
+ * The form a click's href is compared in: a phone by its `+` and digits, an
+ * address by its lowercased text before any `?`, a web address as `https`, the
+ * host without `www.` and the lowercased path without a trailing slash, its
+ * query and fragment gone. Null where the href is not an address a
+ * destination can name.
+ */
+export function normalizeHref(href: string): string | null {
+  const target = targetOf(href);
+  if (target === null) return null;
+  if (target.kind !== "web") return target.value;
+  return `${target.scheme}://${target.host}${target.segments.map((segment) => `/${segment}`).join("")}`;
+}
+
+/** A whole match — a preset, a phone, an address — outranks any web address. */
+const WHOLE_MATCH_RANK = Number.MAX_SAFE_INTEGER;
+
+/** How long a destination's match is for this target; 0 when it does not match. */
+function rankOf(target: Target, match: DestinationMatch): number {
+  if ("preset" in match) {
+    if (match.preset !== "whatsapp" || target.kind !== "web") return 0;
+    const first = target.segments[0];
+    const covered =
+      target.scheme === "whatsapp" ||
+      (target.scheme === "https" &&
+        (target.host === "wa.me" ||
+          (target.host === "api.whatsapp.com" && first === "send")));
+    return covered ? WHOLE_MATCH_RANK : 0;
+  }
+  if (match.scheme === "tel" || match.scheme === "mailto") {
+    if (!("value" in match) || target.kind !== match.scheme) return 0;
+    const declared = targetOf(`${match.scheme}:${match.value}`);
+    return declared !== null &&
+      declared.kind !== "web" &&
+      declared.value === target.value
+      ? WHOLE_MATCH_RANK
+      : 0;
+  }
+  if (!("host" in match) || target.kind !== "web") return 0;
+  const scheme = match.scheme.toLowerCase();
+  if (scheme !== "http" && scheme !== "https") return 0;
+  if (target.scheme !== "https" || target.host !== withoutWww(match.host)) {
+    return 0;
+  }
+  const declared = pathSegments(match.path);
+  const holds = declared.every(
+    (segment, index) => target.segments[index] === segment,
+  );
+  // An empty path holds every page; it ranks below any path with a segment.
+  return holds ? declared.length + 1 : 0;
+}
+
+/**
+ * Whether a click's resolved `href` matches a declared destination: scheme,
+ * host and path, query and fragment ignored; `http` and `https` one scheme; a
+ * host with or without `www.`; a path at a segment ([spec/capture.md] § The
+ * custom event). Shared by the web runtime and Shopify's pixel.
+ */
+export function matchDestination(
+  href: string,
+  destination: Pick<Destination, "match"> | DestinationMatch,
+): boolean {
+  const target = targetOf(href);
+  if (target === null) return false;
+  const match = "match" in destination ? destination.match : destination;
+  return rankOf(target, match) > 0;
+}
+
+/**
+ * The label of the destination one event's click is counted under: a preset, a
+ * phone or an address — which match whole — before a web address, a web
+ * address by the segments of its path, the declared order breaking a tie; null
+ * when none matches.
+ */
+export function selectDestination(
+  href: string,
+  destinations: readonly Destination[],
+): string | null {
+  const target = targetOf(href);
+  if (target === null) return null;
+  let winner: string | null = null;
+  let best = 0;
+  for (const destination of destinations) {
+    const rank = rankOf(target, destination.match);
+    if (rank > best) {
+      best = rank;
+      winner = destination.label;
+    }
+  }
+  return winner;
+}
+
+const DESTINATIONS_VERSION = 1;
+
+function isDestinationMatch(value: unknown): value is DestinationMatch {
+  if (typeof value !== "object" || value === null) return false;
+  const match = value as Record<string, unknown>;
+  if ("preset" in match) return match.preset === "whatsapp";
+  if (typeof match.scheme !== "string") return false;
+  return "host" in match
+    ? typeof match.host === "string" && typeof match.path === "string"
+    : typeof match.value === "string";
+}
+
+/**
+ * The declared events of a destinations' body, or null when the body is not
+ * one: a body of another version, or not an object, is a failed read. A
+ * destination or an event that is malformed is left out and the rest kept.
+ */
+export function parseDestinations(body: unknown): DeclaredCustomEvent[] | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { v, events } = body as { v?: unknown; events?: unknown };
+  if (v !== DESTINATIONS_VERSION || !Array.isArray(events)) return null;
+  const declared: DeclaredCustomEvent[] = [];
+  for (const event of events as unknown[]) {
+    if (typeof event !== "object" || event === null) continue;
+    const { name, destinations } = event as Record<string, unknown>;
+    if (
+      typeof name !== "string" ||
+      !EVENT_NAME_PATTERN.test(name) ||
+      !Array.isArray(destinations)
+    ) {
+      continue;
+    }
+    const kept: Destination[] = [];
+    for (const destination of destinations as unknown[]) {
+      if (typeof destination !== "object" || destination === null) continue;
+      const { label, match } = destination as Record<string, unknown>;
+      if (
+        typeof label === "string" &&
+        label.length > 0 &&
+        isDestinationMatch(match)
+      ) {
+        kept.push({ label, match });
+      }
+    }
+    if (kept.length > 0) declared.push({ name, destinations: kept });
+  }
+  return declared;
+}
+
+/** `/v1/events` is read at `/v1/destinations`: the last segment replaced. */
+function destinationsEndpoint(endpoint: string): string | null {
+  const parts = /^([^?#]*)\/events([?#].*)?$/.exec(endpoint);
+  return parts === null ? null : `${parts[1]}/destinations${parts[2] ?? ""}`;
+}
+
 export function createCaptureEngine(
   ports: CapturePorts,
   acquisition: AcquisitionContext,
@@ -514,6 +778,19 @@ export function createCaptureEngine(
   let opened = false;
   /** The session this runtime last opened or touched; forgotten on a denial. */
   let lastSessionId: string | undefined;
+  /**
+   * The link destinations the project declares, once the read has answered or
+   * failed over to the stored copy; undefined until then, and after a denial.
+   */
+  let declared: DeclaredCustomEvent[] | undefined;
+  /** The read began on this consent; a denial lets the next grant read again. */
+  let readStarted = false;
+  /** A denial ends the read in flight: its answer finds a newer number. */
+  let readGeneration = 0;
+  /** Clicks that wait for consent or for the read, in memory only. */
+  let clicks: { href: string; at: Date }[] = [];
+  /** The event and destination pairs this page load has already sent. */
+  const linkSent = new Set<string>();
 
   function scheduleFlush(delay: number): void {
     if (flushTimer !== undefined) clearTimeout(flushTimer);
@@ -550,11 +827,11 @@ export function createCaptureEngine(
     return { id, started: rotated };
   }
 
-  function baseEvent(now: Date, sessionId: string) {
+  function baseEvent(now: Date, sessionId: string, occurredAt = now) {
     return {
       eventId: uuidv7(now),
       sessionId,
-      occurredAt: now.toISOString(),
+      occurredAt: occurredAt.toISOString(),
       ...(acquisition.mode === undefined ? {} : { mode: acquisition.mode }),
     };
   }
@@ -596,9 +873,11 @@ export function createCaptureEngine(
   /**
    * `buffered` is a conversion made before consent was granted and emitted
    * at the grant: its window is placed there, after the conversion itself,
-   * so its report is never complete.
+   * so its report is never complete. `at` is the instant of a link click
+   * matched after it happened: the event's `occurredAt`, and where its window
+   * is placed.
    */
-  function emit(pendingEvent: PendingEvent, buffered = false): void {
+  function emit(pendingEvent: PendingEvent, buffered = false, at?: Date): void {
     if (!EVENT_NAME_PATTERN.test(pendingEvent.name)) {
       recordInvalidEvent();
       return;
@@ -635,18 +914,26 @@ export function createCaptureEngine(
         ...(identifier === undefined ? {} : { identifier }),
         ...(attribute === undefined ? {} : { attribute }),
       });
+    } else if (pendingEvent.kind === "custom_event") {
+      const attribute = textOf(
+        pendingEvent.options?.attribute,
+        MAX_ATTRIBUTE_LENGTH,
+      );
+      const base = baseEvent(now, session.id, at);
+      holdForSighting(base.eventId, at ?? now, buffered);
+      persistEvent({
+        ...base,
+        kind: "custom_event",
+        name: pendingEvent.name,
+        ...(attribute === undefined ? {} : { attribute }),
+      });
     } else {
       const options = pendingEvent.options;
       const context = jsonContext(options.context);
       const items = itemsOf(options.items);
       const scheduledFor = scheduledForOf(options.scheduledFor);
       const base = baseEvent(now, session.id);
-      if (
-        acquisition.mode !== "verification" &&
-        ports.sightings?.observing() === true
-      ) {
-        held.set(base.eventId, { at: now.getTime(), whole: !buffered });
-      }
+      holdForSighting(base.eventId, now, buffered);
       persistEvent({
         ...base,
         kind: "conversion",
@@ -669,14 +956,95 @@ export function createCaptureEngine(
     lastDeclaredName = pendingEvent.name;
   }
 
+  /** A conversion or a custom event waits for its tag sighting window. */
+  function holdForSighting(eventId: string, at: Date, buffered: boolean): void {
+    if (
+      acquisition.mode !== "verification" &&
+      ports.sightings?.observing() === true
+    ) {
+      held.set(eventId, { at: at.getTime(), whole: !buffered });
+    }
+  }
+
   function capture(pendingEvent: PendingEvent): void {
     if (!initialized || consentState === "denied") return;
     if (consentState === "unknown") {
-      if (pending.length < PRE_CONSENT_CAP) pending.push(pendingEvent);
+      if (pending.length + clicks.length < PRE_CONSENT_CAP) {
+        pending.push(pendingEvent);
+      }
       return;
     }
     emit(pendingEvent);
     sendTaken();
+  }
+
+  /**
+   * One click against the declared events: each event the click matches sends
+   * its own, once for each destination on a page load, under the label of its
+   * longest match. The href is not in what is sent.
+   */
+  function matchClick(href: string, at: Date, buffered: boolean): void {
+    for (const event of declared ?? []) {
+      const label = selectDestination(href, event.destinations);
+      if (label === null) continue;
+      const sent = JSON.stringify([event.name, label]);
+      if (linkSent.has(sent)) continue;
+      linkSent.add(sent);
+      emit(
+        {
+          kind: "custom_event",
+          name: event.name,
+          options: { attribute: label },
+        },
+        buffered,
+        at,
+      );
+    }
+    sendTaken();
+  }
+
+  /** The declared events of the last good read, when this read fails. */
+  function storedDestinations(): DeclaredCustomEvent[] | null {
+    const stored = safeGet(ports.storage, DESTINATIONS_KEY);
+    if (stored === null) return null;
+    try {
+      return parseDestinations(JSON.parse(stored) as unknown);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * After consent, once for each page load: the project's declared link
+   * destinations. A failing read never reaches the page; the copy of the last
+   * good one stands in for it, and only for it ([spec/capture.md] § The
+   * custom event).
+   */
+  async function readDestinations(): Promise<void> {
+    const port = ports.destinations;
+    const endpoint = destinationsEndpoint(config.endpoint);
+    if (port === undefined || endpoint === null) return;
+    const generation = readGeneration;
+    let answer: DeclaredCustomEvent[] | null = null;
+    try {
+      answer = parseDestinations(
+        await port.read({ endpoint, key: config.key }),
+      );
+    } catch {
+      answer = null;
+    }
+    if (generation !== readGeneration || consentState !== "granted") return;
+    if (answer !== null) {
+      safeSet(
+        ports.storage,
+        DESTINATIONS_KEY,
+        JSON.stringify({ v: DESTINATIONS_VERSION, events: answer }),
+      );
+    }
+    declared = answer ?? storedDestinations() ?? [];
+    const waiting = clicks;
+    clicks = [];
+    for (const click of waiting) matchClick(click.href, click.at, true);
   }
 
   /**
@@ -935,6 +1303,10 @@ export function createCaptureEngine(
         for (const pendingEvent of buffered) emit(pendingEvent, true);
         if (buffered.length > 0) sendTaken();
         scheduleFlush(FLUSH_INTERVAL_MS);
+        if (!readStarted && PUBLIC_KEY_PATTERN.test(config.key)) {
+          readStarted = true;
+          void readDestinations();
+        }
       },
       deny() {
         if (!initialized) return;
@@ -942,6 +1314,11 @@ export function createCaptureEngine(
         opened = false;
         lastSessionId = undefined;
         pending = [];
+        clicks = [];
+        declared = undefined;
+        readStarted = false;
+        readGeneration += 1;
+        safeRemove(ports.storage, DESTINATIONS_KEY);
         lastDeclaredName = undefined;
         ports.sightings?.stop();
         held.clear();
@@ -966,6 +1343,13 @@ export function createCaptureEngine(
     },
     conversion(name, options) {
       capture({ kind: "conversion", name, options });
+    },
+    customEvent(name, options) {
+      capture({
+        kind: "custom_event",
+        name,
+        ...(options === undefined ? {} : { options }),
+      });
     },
   };
 
@@ -1011,6 +1395,23 @@ export function createCaptureEngine(
     },
     circuitState() {
       return circuit;
+    },
+    linkClick(href) {
+      if (!initialized || consentState === "denied") return;
+      if (declared === undefined) {
+        if (pending.length + clicks.length < PRE_CONSENT_CAP) {
+          clicks.push({ href, at: ports.clock.now() });
+        }
+        return;
+      }
+      matchClick(href, ports.clock.now(), false);
+    },
+    watchingLinks() {
+      return (
+        ports.destinations !== undefined &&
+        consentState !== "denied" &&
+        (declared === undefined || declared.length > 0)
+      );
     },
   };
 }
