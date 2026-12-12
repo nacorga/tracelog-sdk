@@ -83,6 +83,7 @@ That is all of it, and it is what the major version protects.
 | `TraceLog.consent.state()`             | `"unknown" \| "granted" \| "denied"`.                                                                                                                                                                                                                                                                             |
 | `TraceLog.step(name, context?, opts?)` | A declared step of the conversion path. `opts.items` are the items it shows; `opts.identifier`, the value its conversion will carry, from the step where your site first knows it; `opts.attribute`, the value of the attribute your tracking plan declares for the path.                                         |
 | `TraceLog.conversion(name, opts)`      | A declared conversion. `opts.identifier` is its stable identifier. `opts.items`, `opts.scheduledFor` and `opts.recurring` say what it was for, and `opts.first` whether it is the person's first.                                                                                                                 |
+| `TraceLog.customEvent(name, opts?)`    | A custom event your tracking plan declares, by code. `opts.attribute` is its one detail, where the plan declares it. One declared by link needs no call.                                                                                                                                                          |
 | `TraceLog.visit()`                     | The id of the session the runtime last opened on this page load, to hand to your own backend with an order; `null` before a consent decision, after a denial and while no session is open. It creates nothing: no storage, no request. Call it once the runtime has loaded: `window.TraceLog?.visit?.() ?? null`. |
 
 `init` also accepts `mode: "verification"`, which a distributed platform artifact
@@ -132,7 +133,8 @@ type a name TraceLog already knows.
 The events your tracking plan declares, with their context, and once consent is
 granted, one session record a visit, made on its first page: where the visit
 came from and the page it landed on. No later page is recorded — not page
-views, not clicks, not scroll, not keystrokes. Errors are captured only when
+views, not scroll, not keystrokes, and a click only where a link destination your
+plan declares matches it. Errors are captured only when
 they occur inside the conversion path, attached to the step where they
 happened.
 
@@ -153,6 +155,20 @@ reported as Meta, unread. A conversion is held ten seconds so those requests can
 be seen, sent at once when the page is hidden — its report then says whether it
 was cut short — and never held in verification mode. Context keys beginning
 with `__tl.` are TraceLog's and are removed.
+
+A custom event declared by link needs no code. Once consent is granted the
+runtime reads the project's declared link destinations, once per page load,
+with a `GET` under your browser key to the address next to your `endpoint`
+(`/v1/events` becomes `/v1/destinations`), the same host and no new CSP entry.
+One passive `click` listener on the document matches the clicked link's
+address — scheme, host and path, never its query or fragment — against them and
+sends the declared event with the destination's name, never the address. A
+click that matches nothing sends nothing. The last good answer is kept in
+`localStorage` under `__tl.d` once consent is granted and deleted by a denial;
+it is used only when a read fails. A click made before consent, or before the
+read answers, waits in memory and counts at the instant it happened; a denial
+drops it. A button that opens by script, or a route that changes without a
+link, is not a link: call `customEvent` from it.
 
 Identity is first-party and per site: no cross-site tracking, no fingerprinting.
 An IP address is read once when the event arrives to derive a two-letter country
