@@ -1,5 +1,5 @@
 {
-  "packages/event-contract": "2.10.0",
-  "packages/capture-core": "2.10.0",
-  "packages/capture-web": "2.10.0"
+  "packages/event-contract": "2.10.1",
+  "packages/capture-core": "2.10.1",
+  "packages/capture-web": "2.10.1"
 }

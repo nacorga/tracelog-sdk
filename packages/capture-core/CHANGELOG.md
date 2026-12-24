@@ -17,6 +17,13 @@ This package, `@tracelog/capture-web` and `@tracelog/event-contract` carry one
 number between them: the browser runtime's published bytes are this engine's
 bytes, so no version of one is not also a version of the others.
 
+## [2.10.1](https://github.com/nacorga/tracelog-sdk/compare/capture-core@2.10.0...capture-core@2.10.1) (2026-12-24)
+
+
+### Fixed
+
+* **capture-core:** store nothing when a send is answered after a denial ([6d4a4b0](https://github.com/nacorga/tracelog-sdk/commit/6d4a4b05313c989ce3fb01585b82dadc480e7eef))
+
 ## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/capture-core@2.9.1...capture-core@2.10.0) (2026-12-12)
 
 
