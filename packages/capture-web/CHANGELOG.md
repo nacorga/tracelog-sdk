@@ -18,6 +18,11 @@ patch, and neither requires reading your code.
 Entries after 1.0.0 are drafted from the commits that touched this package and
 edited before release.
 
+## [2.10.1](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.10.0...capture-web@2.10.1) (2026-12-24)
+
+
+* **capture-web:** Synchronize tracelog-sdk versions
+
 ## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/capture-web@2.9.1...capture-web@2.10.0) (2026-12-12)
 
 

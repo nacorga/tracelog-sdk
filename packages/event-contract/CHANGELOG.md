@@ -18,6 +18,11 @@ carry it forward.
 This package, `@tracelog/capture-core` and `@tracelog/capture-web` carry one
 number between them.
 
+## [2.10.1](https://github.com/nacorga/tracelog-sdk/compare/event-contract@2.10.0...event-contract@2.10.1) (2026-12-24)
+
+
+* **event-contract:** Synchronize tracelog-sdk versions
+
 ## [2.10.0](https://github.com/nacorga/tracelog-sdk/compare/event-contract@2.9.1...event-contract@2.10.0) (2026-12-12)
 
 
