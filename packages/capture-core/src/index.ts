@@ -1212,6 +1212,9 @@ export function createCaptureEngine(
         keepalive: true,
       });
 
+      // Denied while it travelled: the queue is gone, and is not stored again.
+      if (consentState === "denied") return;
+
       if (response.status >= 200 && response.status < 300) {
         const currentQueue = readQueue(ports.storage);
         currentQueue.events = currentQueue.events.filter(

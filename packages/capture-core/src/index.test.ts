@@ -130,6 +130,34 @@ describe("capture engine", () => {
     expect(runtime.engine.consent.state()).toBe("denied");
   });
 
+  it.each([202, 400])(
+    "stores nothing when a send that left before the denial is answered %i",
+    async (status) => {
+      const storage = new MemoryStorage();
+      const answers: ((response: TransportResponse) => void)[] = [];
+      const runtime = createCaptureEngine(
+        {
+          transport: {
+            send: () => new Promise((answer) => answers.push(answer)),
+          },
+          storage,
+          clock: new MutableClock(),
+        },
+        acquisition,
+      );
+      runtime.engine.init({ key: validKey });
+      runtime.engine.consent.grant();
+      runtime.engine.step("checkout_started");
+      expect(answers.length).toBeGreaterThan(0);
+
+      runtime.engine.consent.deny();
+      for (const answer of answers) answer({ status });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect([...storage.values.entries()]).toEqual([["__tl.c", "denied"]]);
+    },
+  );
+
   /**
    * A refusal is the one thing remembered before any grant: one key, no
    * identifier, nothing else, so the visitor who refused is not asked again by
